@@ -1842,6 +1842,25 @@ impl Daemon {
         let sink_caps = rtsp_client.send_get_parameter(params_to_request).await?;
         info!("Sink capabilities: {:?}", sink_caps);
 
+        // An offer describes sink capability, not an authenticated link.
+        // Keep M4 unprotected until both a transmitter backend and protected
+        // media pipeline are available.
+        if let Some(value) = sink_caps.get("wfd_content_protection") {
+            match swaybeam_rtsp::parse_wfd_content_protection(value) {
+                Some(swaybeam_rtsp::WfdContentProtection::Hdcp { version, port }) => {
+                    info!(
+                        ?version,
+                        port,
+                        "Sink offers HDCP; source protection is not yet available"
+                    );
+                }
+                Some(swaybeam_rtsp::WfdContentProtection::None) => {
+                    debug!("Sink reports no content protection");
+                }
+                None => warn!("Sink sent an invalid or unsupported content-protection offer"),
+            }
+        }
+
         // Drop any previous session's selection before choosing again.
         self.selected_video_mode = None;
 
