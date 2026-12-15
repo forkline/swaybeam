@@ -1850,8 +1850,7 @@ impl Daemon {
                 Some(swaybeam_rtsp::WfdContentProtection::Hdcp { version, port }) => {
                     info!(
                         ?version,
-                        port,
-                        "Sink offers HDCP; source protection is not yet available"
+                        port, "Sink offers HDCP; source protection is not yet available"
                     );
                 }
                 Some(swaybeam_rtsp::WfdContentProtection::None) => {
