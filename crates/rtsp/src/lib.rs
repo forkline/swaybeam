@@ -594,6 +594,28 @@ mod content_protection_tests {
     }
 
     #[test]
+    fn source_does_not_echo_peer_hdcp_offer() {
+        let mut session = RtspSession::new("hdcp-test".to_string());
+        assert_eq!(
+            session
+                .process_get_parameter(&["wfd_content_protection"])
+                .unwrap(),
+            "wfd_content_protection: none\r\n"
+        );
+
+        session
+            .capabilities
+            .set_parameter("wfd_content_protection", "HDCP2.1 port=53002")
+            .unwrap();
+        assert_eq!(
+            session
+                .process_get_parameter(&["wfd_content_protection"])
+                .unwrap(),
+            "wfd_content_protection: none\r\n"
+        );
+    }
+
+    #[test]
     fn rejects_invalid_and_ambiguous_offers() {
         for value in [
             "",
@@ -784,6 +806,14 @@ impl RtspSession {
         let mut response = String::new();
 
         for param in params {
+            // A peer offer must never be reflected as a source protection
+            // claim. Until a protected media backend exists, always answer
+            // with our actual capability, independent of stored peer values.
+            if *param == "wfd_content_protection" {
+                response.push_str("wfd_content_protection: none\r\n");
+                continue;
+            }
+
             // If sink has provided capabilities, use those, otherwise provide source capabilities
             let value = self.capabilities.get_parameter(param)?;
             match value {
@@ -816,9 +846,6 @@ impl RtspSession {
                         }
                         "wfd_display_edid" => {
                             response.push_str("wfd_display_edid: \r\n");
-                        }
-                        "wfd_content_protection" => {
-                            response.push_str("wfd_content_protection: none\r\n");
                         }
                         "wfd_coupled_sink" => {
                             response.push_str("wfd_coupled_sink: none\r\n");
