@@ -528,7 +528,7 @@ exec_always --no-startup-id systemctl --user restart xdg-desktop-portal.service 
 - ✅ Extend-desktop mode (Hyprland; headless output + portal auto-select)
 - ✅ Verified end to end against real hardware (LG webOS TV OLED55B9PLA):
   extended desktop, working mouse and keyboard
-- ⏳ HDCP not implemented (sinks advertising it have so far not required it)
+- ⏳ HDCP sink capability parsing is implemented; authenticated protected streaming is not yet available ([tracking issue #149](https://github.com/forkline/swaybeam/issues/149)). Existing sessions remain unprotected.
 - ⏳ Sinks generally need 30-60s between sessions before accepting a reconnect
 
 ## License

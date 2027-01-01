@@ -516,13 +516,126 @@ pub fn parse_wfd_client_rtp_port(value: &str) -> Option<u16> {
     }
 }
 
-/// Parse the advertised HDCP control port from `wfd_content_protection`.
+/// HDCP capability notation used by WFD, not the negotiated IIA revision.
+///
+/// Miracast v2.2 section 6.1.5 uses HDCP2.1 for sinks supporting 2.1
+/// and later revisions. The actual IIA revision is established separately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WfdHdcpVersion {
+    V2_0,
+    V2_1OrLater,
+}
+
+/// A syntactically valid WFD content-protection advertisement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WfdContentProtection {
+    None,
+    Hdcp { version: WfdHdcpVersion, port: u16 },
+}
+
+/// Parse the WFD content-protection advertisement.
+///
+/// Returns `None` for malformed or unrecognized advertisements and
+/// `Some(WfdContentProtection::None)` for an explicit unsupported offer.
+/// A valid HDCP offer alone does not establish an authenticated session.
+pub fn parse_wfd_content_protection(value: &str) -> Option<WfdContentProtection> {
+    let mut parts = value.split_ascii_whitespace();
+    let version = match parts.next()? {
+        "none" if parts.next().is_none() => return Some(WfdContentProtection::None),
+        "HDCP2.0" => WfdHdcpVersion::V2_0,
+        "HDCP2.1" => WfdHdcpVersion::V2_1OrLater,
+        _ => return None,
+    };
+
+    let port = parts.next()?.strip_prefix("port=")?;
+    if parts.next().is_some() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let port = port.parse::<u16>().ok().filter(|port| *port != 0)?;
+    Some(WfdContentProtection::Hdcp { version, port })
+}
+
+/// Parse a valid advertised HDCP control port from `wfd_content_protection`.
 pub fn parse_wfd_content_protection_port(value: &str) -> Option<u16> {
-    value.split_whitespace().find_map(|part| {
-        part.strip_prefix("port=")
-            .and_then(|port| port.parse::<u16>().ok())
-            .filter(|port| *port != 0)
-    })
+    match parse_wfd_content_protection(value)? {
+        WfdContentProtection::None => None,
+        WfdContentProtection::Hdcp { port, .. } => Some(port),
+    }
+}
+
+#[cfg(test)]
+mod content_protection_tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_explicit_none_and_versioned_hdcp_offers() {
+        assert_eq!(
+            parse_wfd_content_protection("none"),
+            Some(WfdContentProtection::None)
+        );
+        assert_eq!(
+            parse_wfd_content_protection("HDCP2.0 port=1"),
+            Some(WfdContentProtection::Hdcp {
+                version: WfdHdcpVersion::V2_0,
+                port: 1,
+            })
+        );
+        assert_eq!(
+            parse_wfd_content_protection("HDCP2.1 port=65535"),
+            Some(WfdContentProtection::Hdcp {
+                version: WfdHdcpVersion::V2_1OrLater,
+                port: 65535,
+            })
+        );
+        assert_eq!(
+            parse_wfd_content_protection_port(" HDCP2.1 port=53002 "),
+            Some(53002)
+        );
+    }
+
+    #[test]
+    fn source_does_not_echo_peer_hdcp_offer() {
+        let mut session = RtspSession::new("hdcp-test".to_string());
+        assert_eq!(
+            session
+                .process_get_parameter(&["wfd_content_protection"])
+                .unwrap(),
+            "wfd_content_protection: none\r\n"
+        );
+
+        session
+            .capabilities
+            .set_parameter("wfd_content_protection", "HDCP2.1 port=53002")
+            .unwrap();
+        assert_eq!(
+            session
+                .process_get_parameter(&["wfd_content_protection"])
+                .unwrap(),
+            "wfd_content_protection: none\r\n"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_and_ambiguous_offers() {
+        for value in [
+            "",
+            "port=53002",
+            "none port=53002",
+            "HDCP1.4 port=53002",
+            "HDCP2.1",
+            "HDCP2.1 port=0",
+            "HDCP2.1 port=65536",
+            "HDCP2.1 port=-1",
+            "HDCP2.1 port=+1",
+            "HDCP2.1 port=",
+            "HDCP2.1 port=abc",
+            "HDCP2.1 port=1 port=2",
+            "HDCP2.1 port=1 trailing",
+        ] {
+            assert_eq!(parse_wfd_content_protection(value), None, "{value}");
+            assert_eq!(parse_wfd_content_protection_port(value), None, "{value}");
+        }
+    }
 }
 
 /// Represents the current state of an RTSP/WFD session
@@ -693,6 +806,14 @@ impl RtspSession {
         let mut response = String::new();
 
         for param in params {
+            // A peer offer must never be reflected as a source protection
+            // claim. Until a protected media backend exists, always answer
+            // with our actual capability, independent of stored peer values.
+            if *param == "wfd_content_protection" {
+                response.push_str("wfd_content_protection: none\r\n");
+                continue;
+            }
+
             // If sink has provided capabilities, use those, otherwise provide source capabilities
             let value = self.capabilities.get_parameter(param)?;
             match value {
@@ -725,9 +846,6 @@ impl RtspSession {
                         }
                         "wfd_display_edid" => {
                             response.push_str("wfd_display_edid: \r\n");
-                        }
-                        "wfd_content_protection" => {
-                            response.push_str("wfd_content_protection: none\r\n");
                         }
                         "wfd_coupled_sink" => {
                             response.push_str("wfd_coupled_sink: none\r\n");
